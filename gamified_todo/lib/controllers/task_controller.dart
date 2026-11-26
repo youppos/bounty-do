@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -11,7 +12,7 @@ import '../utils/snackbar_utils.dart';
 import '../ui/widgets/alarm_trigger_dialog.dart';
 import '../services/notification_service.dart';
 
-class TaskController extends GetxController {
+class TaskController extends GetxController with WidgetsBindingObserver {
   // 观察状态的响应式列表
   var tasks = <TaskModel>[].obs;
   var checkIns = <CheckInModel>[].obs;
@@ -78,10 +79,12 @@ class TaskController extends GetxController {
   @override
   void onInit() {
     super.onInit();
+    WidgetsBinding.instance.addObserver(this);
     initialization = _loadPersistedData();
     if (!isTesting) {
       _initAudio();
       _startAlarmCheckTimer();
+      NotificationService().setPendingActionsListener(syncNativePendingActions);
     }
     
     // 监听闹钟触发
@@ -153,8 +156,63 @@ class TaskController extends GetxController {
       await _saveCheckIns();
     }
 
+    // 先同步在后台原生闹钟界面/悬浮窗上执行过的动作（完成/贪睡/关闭）
+    await syncNativePendingActions();
+
     // 同步离线系统通知与强闹钟
     NotificationService().rescheduleAll(tasks: tasks, checkIns: checkIns);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !isTesting) {
+      syncNativePendingActions();
+    }
+  }
+
+  Future<void> syncNativePendingActions() async {
+    if (isTesting) return;
+    final actions = await NotificationService().consumePendingActions();
+    if (actions.isEmpty) return;
+
+    for (final act in actions) {
+      final action = act['action'] as String? ?? '';
+      final id = act['id'] as String? ?? '';
+      final type = act['type'] as String? ?? '';
+      final snoozeUntilMillis = (act['snoozeUntilMillis'] as num?)?.toInt() ?? 0;
+
+      if (id.isEmpty) continue;
+
+      if (type == 'checkin') {
+        if (action == 'complete') {
+          final todayStr = DateTime.now().toString().split(' ')[0];
+          final item = checkIns.firstWhereOrNull((c) => c.id == id);
+          if (item != null && !item.history.contains(todayStr)) {
+            toggleCheckInStatus(id, todayStr);
+          }
+        }
+        continue;
+      }
+
+      final index = tasks.indexWhere((t) => t.id == id);
+      if (index == -1) continue;
+
+      if (action == 'complete') {
+        _triggeredAlarmTaskIds.add(id);
+        if (!tasks[index].isCompleted) {
+          completeAlarmTask(id);
+        }
+      } else if (action == 'snooze') {
+        _triggeredAlarmTaskIds.remove(id);
+        final targetTime = snoozeUntilMillis > 0
+            ? DateTime.fromMillisecondsSinceEpoch(snoozeUntilMillis)
+            : DateTime.now().add(const Duration(minutes: 10));
+        tasks[index] = tasks[index].copyWith(deadline: targetTime);
+        _saveTasks();
+      } else if (action == 'dismiss') {
+        _triggeredAlarmTaskIds.add(id);
+      }
+    }
   }
 
   Future<void> _saveTasks() async {
@@ -209,6 +267,10 @@ class TaskController extends GetxController {
 
   @override
   void onClose() {
+    WidgetsBinding.instance.removeObserver(this);
+    if (!isTesting) {
+      NotificationService().setPendingActionsListener(null);
+    }
     _alarmCheckTimer?.cancel();
     _alarmPlayer.dispose();
     super.onClose();
@@ -524,6 +586,7 @@ class TaskController extends GetxController {
     var index = tasks.indexWhere((task) => task.id == id);
     if (index != -1) {
       stopAlarmSound();
+      NotificationService().stopActiveAlarm();
       activeAlarmTask.value = null;
       // 顺延10分钟
       tasks[index] = tasks[index].copyWith(
@@ -546,6 +609,7 @@ class TaskController extends GetxController {
   // 关闭/忽略闹钟（仅关闭声音和弹窗，保持任务未完成）
   void dismissAlarm() {
     stopAlarmSound();
+    NotificationService().stopActiveAlarm();
     activeAlarmTask.value = null;
     if (Get.isDialogOpen == true) {
       Get.back(); // 关闭闹钟弹窗
@@ -555,10 +619,13 @@ class TaskController extends GetxController {
   // 立即完成任务（关闭闹钟并触发完成结算）
   void completeAlarmTask(String id) {
     stopAlarmSound();
+    NotificationService().stopActiveAlarm();
     activeAlarmTask.value = null;
     if (Get.isDialogOpen == true) {
       Get.back(); // 关闭闹钟弹窗
     }
-    toggleTaskCompletion(id);
+    if (tasks.firstWhereOrNull((t) => t.id == id)?.isCompleted != true) {
+      toggleTaskCompletion(id);
+    }
   }
 }

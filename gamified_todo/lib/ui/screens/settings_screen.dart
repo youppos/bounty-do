@@ -1,7 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:permission_handler/permission_handler.dart';
 import '../../controllers/settings_controller.dart';
 import '../../controllers/theme_controller.dart';
 import '../../controllers/task_controller.dart';
@@ -429,69 +428,41 @@ class SettingsScreen extends StatelessWidget {
           
           const SizedBox(height: 24),
           _buildSectionTitle('notification_permission_title'.tr, context),
-          _buildGroupContainer(
-            context: context,
-            child: Column(
-              children: [
-                _buildClickableRow(
-                  context: context,
-                  title: 'notification_permission_desc'.tr,
-                  leading: Icon(Icons.notifications_active_outlined, color: Theme.of(context).primaryColor, size: 22),
-                  onTap: () async {
-                    final granted = await NotificationService().requestPermissions();
-                    Get.snackbar(
-                      'notification_permission_title'.tr,
-                      granted ? 'notification_granted'.tr : 'notification_denied'.tr,
-                      snackPosition: SnackPosition.BOTTOM,
-                      margin: const EdgeInsets.all(16),
-                      duration: const Duration(seconds: 3),
-                    );
-                  },
-                  isLast: false,
-                ),
-                if (GetPlatform.isAndroid)
+          if (GetPlatform.isAndroid)
+            _AndroidAlarmDiagnosticsSection(
+              onShowBatteryGuide: () => _showBatteryGuide(context),
+            )
+          else
+            _buildGroupContainer(
+              context: context,
+              child: Column(
+                children: [
                   _buildClickableRow(
                     context: context,
-                    title: 'auto_start_permission'.tr,
-                    leading: Icon(Icons.rocket_launch_outlined, color: Colors.blue.shade600, size: 22),
+                    title: 'notification_permission_desc'.tr,
+                    leading: Icon(Icons.notifications_active_outlined, color: Theme.of(context).primaryColor, size: 22),
                     onTap: () async {
-                      showDialog(
-                        context: context,
-                        builder: (context) {
-                          final isDark = Theme.of(context).brightness == Brightness.dark;
-                          return AlertDialog(
-                            backgroundColor: Theme.of(context).cardColor,
-                            title: Text('notice'.tr, style: TextStyle(color: isDark ? Colors.white : Colors.black87, fontFamily: 'Inter')),
-                            content: Text('auto_start_notice'.tr, style: TextStyle(color: isDark ? Colors.white70 : Colors.black87, fontFamily: 'Inter')),
-                            actions: [
-                              TextButton(
-                                onPressed: () => Navigator.pop(context),
-                                child: Text('cancel'.tr, style: TextStyle(color: Colors.grey)),
-                              ),
-                              TextButton(
-                                onPressed: () async {
-                                  Navigator.pop(context);
-                                  await openAppSettings();
-                                },
-                                child: Text('go_to_settings'.tr, style: TextStyle(color: Theme.of(context).primaryColor)),
-                              ),
-                            ],
-                          );
-                        },
+                      final granted = await NotificationService().requestPermissions();
+                      Get.snackbar(
+                        'notification_permission_title'.tr,
+                        granted ? 'notification_granted'.tr : 'notification_denied'.tr,
+                        snackPosition: SnackPosition.BOTTOM,
+                        margin: const EdgeInsets.all(16),
+                        duration: const Duration(seconds: 3),
                       );
                     },
                     isLast: false,
                   ),
-                _buildClickableRow(
-                  context: context,
-                  title: 'battery_guide_title'.tr,
-                  leading: Icon(Icons.battery_charging_full_rounded, color: Colors.orange.shade700, size: 22),
-                  onTap: () => _showBatteryGuide(context),
-                  isLast: true,
-                ),
-              ],
+                  _buildClickableRow(
+                    context: context,
+                    title: 'battery_guide_title'.tr,
+                    leading: Icon(Icons.battery_charging_full_rounded, color: Colors.orange.shade700, size: 22),
+                    onTap: () => _showBatteryGuide(context),
+                    isLast: true,
+                  ),
+                ],
+              ),
             ),
-          ),
           const SizedBox(height: 40),
         ],
       ),
@@ -619,6 +590,302 @@ class SettingsScreen extends StatelessWidget {
               trailing ?? Icon(CupertinoIcons.chevron_right, color: isDark ? Colors.white38 : Colors.black26, size: 18),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AndroidAlarmDiagnosticsSection extends StatefulWidget {
+  final VoidCallback onShowBatteryGuide;
+
+  const _AndroidAlarmDiagnosticsSection({required this.onShowBatteryGuide});
+
+  @override
+  State<_AndroidAlarmDiagnosticsSection> createState() => _AndroidAlarmDiagnosticsSectionState();
+}
+
+class _AndroidAlarmDiagnosticsSectionState extends State<_AndroidAlarmDiagnosticsSection>
+    with WidgetsBindingObserver {
+  AndroidPermissionStatuses _status = AndroidPermissionStatuses.fromMap(null);
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _refreshStatus();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshStatus();
+    }
+  }
+
+  Future<void> _refreshStatus() async {
+    final status = await NotificationService().getAndroidPermissionStatuses();
+    if (mounted) {
+      setState(() {
+        _status = status;
+      });
+    }
+  }
+
+  Widget _buildPermissionRow({
+    required BuildContext context,
+    required String title,
+    required bool granted,
+    required IconData icon,
+    required VoidCallback onTap,
+    bool isLast = false,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final dividerColor = isDark ? Colors.white12 : Colors.black.withOpacity(0.05);
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+          decoration: BoxDecoration(
+            border: isLast ? null : Border(bottom: BorderSide(color: dividerColor, width: 1)),
+          ),
+          child: Row(
+            children: [
+              Icon(icon, color: granted ? Colors.green.shade600 : Colors.orange.shade600, size: 22),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w500,
+                    color: Theme.of(context).textTheme.bodyLarge?.color,
+                    fontFamily: 'Inter',
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: (granted ? Colors.green : Colors.orange).withOpacity(0.14),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  granted ? 'perm_status_ok'.tr : 'perm_status_missing'.tr,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: granted ? Colors.green.shade700 : Colors.orange.shade800,
+                    fontFamily: 'Inter',
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActionRow({
+    required BuildContext context,
+    required String title,
+    String? subtitle,
+    required IconData icon,
+    required Color iconColor,
+    required VoidCallback onTap,
+    Widget? trailing,
+    bool isLast = false,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final dividerColor = isDark ? Colors.white12 : Colors.black.withOpacity(0.05);
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+          decoration: BoxDecoration(
+            border: isLast ? null : Border(bottom: BorderSide(color: dividerColor, width: 1)),
+          ),
+          child: Row(
+            children: [
+              Icon(icon, color: iconColor, size: 22),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w500,
+                        color: Theme.of(context).textTheme.bodyLarge?.color,
+                        fontFamily: 'Inter',
+                      ),
+                    ),
+                    if (subtitle != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isDark ? Colors.white54 : Colors.black54,
+                          fontFamily: 'Inter',
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              trailing ?? Icon(CupertinoIcons.chevron_right, color: isDark ? Colors.white38 : Colors.black26, size: 18),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final guardianSubtitle = !_status.guardianEnabled
+        ? 'guardian_off_desc'.tr
+        : (_status.guardianRunning
+            ? 'guardian_running_desc'.tr.replaceAll('@count', '${_status.pendingCount}')
+            : 'guardian_ready_desc'.tr);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Theme.of(context).cardColor,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.03),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(16),
+        child: Column(
+          children: [
+            _buildPermissionRow(
+              context: context,
+              title: 'perm_notif'.tr,
+              granted: _status.notifications,
+              icon: Icons.notifications_active_outlined,
+              onTap: () => NotificationService().openAndroidSetting('openAppNotificationSettings'),
+            ),
+            _buildPermissionRow(
+              context: context,
+              title: 'perm_exact_alarm'.tr,
+              granted: _status.exactAlarm,
+              icon: Icons.alarm_on_outlined,
+              onTap: () => NotificationService().openAndroidSetting('openExactAlarmSettings'),
+            ),
+            _buildPermissionRow(
+              context: context,
+              title: 'perm_fullscreen'.tr,
+              granted: _status.fullScreenIntent,
+              icon: Icons.fullscreen_rounded,
+              onTap: () => NotificationService().openAndroidSetting('openFullScreenIntentSettings'),
+            ),
+            _buildPermissionRow(
+              context: context,
+              title: 'perm_battery'.tr,
+              granted: _status.batteryOptimization,
+              icon: Icons.battery_saver_rounded,
+              onTap: () => NotificationService().openAndroidSetting('openBatterySettings'),
+            ),
+            _buildPermissionRow(
+              context: context,
+              title: 'perm_overlay'.tr,
+              granted: _status.overlay,
+              icon: Icons.layers_outlined,
+              onTap: () => NotificationService().openAndroidSetting('openOverlaySettings'),
+            ),
+            _buildActionRow(
+              context: context,
+              title: 'guardian_title'.tr,
+              subtitle: guardianSubtitle,
+              icon: Icons.shield_outlined,
+              iconColor: _status.guardianRunning ? Colors.green.shade600 : Theme.of(context).primaryColor,
+              onTap: () async {
+                final nextVal = !_status.guardianEnabled;
+                await NotificationService().setGuardianEnabled(nextVal);
+                await _refreshStatus();
+              },
+              trailing: Switch.adaptive(
+                value: _status.guardianEnabled,
+                onChanged: (val) async {
+                  await NotificationService().setGuardianEnabled(val);
+                  await _refreshStatus();
+                },
+              ),
+            ),
+            _buildActionRow(
+              context: context,
+              title: 'auto_start_permission'.tr,
+              icon: Icons.rocket_launch_outlined,
+              iconColor: Colors.blue.shade600,
+              onTap: () => NotificationService().openAndroidSetting('openAutoStartOrAppDetails'),
+            ),
+            _buildActionRow(
+              context: context,
+              title: 'test_overlay_now'.tr,
+              icon: Icons.picture_in_picture_alt_rounded,
+              iconColor: Colors.teal.shade600,
+              onTap: () async {
+                if (!_status.overlay) {
+                  await NotificationService().openAndroidSetting('openOverlaySettings');
+                } else {
+                  await NotificationService().testOverlayNow();
+                }
+              },
+            ),
+            _buildActionRow(
+              context: context,
+              title: 'test_alarm_5s'.tr,
+              icon: Icons.play_circle_outline_rounded,
+              iconColor: Colors.redAccent,
+              onTap: () async {
+                final ok = await NotificationService().testAlarmInSeconds(seconds: 5);
+                await _refreshStatus();
+                if (mounted) {
+                  Get.snackbar(
+                    'perm_diagnostics_title'.tr,
+                    ok ? 'test_alarm_5s_started'.tr : 'notification_denied'.tr,
+                    snackPosition: SnackPosition.BOTTOM,
+                    backgroundColor: isDark ? Colors.grey.shade900 : Colors.white,
+                    colorText: isDark ? Colors.white : Colors.black87,
+                    margin: const EdgeInsets.all(16),
+                    duration: const Duration(seconds: 4),
+                  );
+                }
+              },
+            ),
+            _buildActionRow(
+              context: context,
+              title: 'battery_guide_title'.tr,
+              icon: Icons.battery_charging_full_rounded,
+              iconColor: Colors.orange.shade700,
+              onTap: widget.onShowBatteryGuide,
+              isLast: true,
+            ),
+          ],
         ),
       ),
     );

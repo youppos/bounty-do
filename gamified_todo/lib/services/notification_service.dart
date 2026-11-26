@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
@@ -15,7 +16,6 @@ import 'package:permission_handler/permission_handler.dart';
 
 @pragma('vm:entry-point')
 void notificationTapBackground(NotificationResponse notificationResponse) async {
-  // Background action handler (runs in a separate isolate when app is killed)
   WidgetsFlutterBinding.ensureInitialized();
   final payload = notificationResponse.payload;
   if (payload == null || payload.isEmpty) return;
@@ -28,7 +28,7 @@ void notificationTapBackground(NotificationResponse notificationResponse) async 
 
     if (actionId == 'complete' || actionId == 'snooze') {
       final prefs = await SharedPreferences.getInstance();
-      
+
       if (type == 'alarm' || type == 'reminder') {
         final String? tasksJson = prefs.getString('saved_tasks');
         if (tasksJson != null) {
@@ -91,7 +91,6 @@ void handleNotificationAction(NotificationResponse response) {
       } else if (actionId == 'complete') {
         taskController.completeAlarmTask(id);
       } else {
-        // Tapped notification body
         final task = taskController.tasks.firstWhereOrNull((t) => t.id == id);
         if (task != null && !task.isCompleted) {
           if (type == 'alarm') {
@@ -114,21 +113,86 @@ void handleNotificationAction(NotificationResponse response) {
   }
 }
 
+class AndroidPermissionStatuses {
+  final bool notifications;
+  final bool exactAlarm;
+  final bool fullScreenIntent;
+  final bool batteryOptimization;
+  final bool overlay;
+  final bool guardianEnabled;
+  final bool guardianRunning;
+  final int pendingCount;
+
+  const AndroidPermissionStatuses({
+    required this.notifications,
+    required this.exactAlarm,
+    required this.fullScreenIntent,
+    required this.batteryOptimization,
+    required this.overlay,
+    required this.guardianEnabled,
+    required this.guardianRunning,
+    required this.pendingCount,
+  });
+
+  factory AndroidPermissionStatuses.fromMap(Map<dynamic, dynamic>? map) {
+    if (map == null) {
+      return const AndroidPermissionStatuses(
+        notifications: true,
+        exactAlarm: true,
+        fullScreenIntent: true,
+        batteryOptimization: true,
+        overlay: true,
+        guardianEnabled: true,
+        guardianRunning: false,
+        pendingCount: 0,
+      );
+    }
+    return AndroidPermissionStatuses(
+      notifications: map['notifications'] == true,
+      exactAlarm: map['exactAlarm'] == true,
+      fullScreenIntent: map['fullScreenIntent'] == true,
+      batteryOptimization: map['batteryOptimization'] == true,
+      overlay: map['overlay'] == true,
+      guardianEnabled: map['guardianEnabled'] != false,
+      guardianRunning: map['guardianRunning'] == true,
+      pendingCount: (map['pendingCount'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  bool get allGranted =>
+      notifications && exactAlarm && fullScreenIntent && batteryOptimization && overlay;
+}
+
 class NotificationService {
   static final NotificationService _instance = NotificationService._internal();
   factory NotificationService() => _instance;
   NotificationService._internal();
 
+  static const MethodChannel _nativeChannel =
+      MethodChannel('com.example.gamified_todo/native_alarm');
+
   final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
   bool _isInitialized = false;
+  VoidCallback? _onPendingActionsCallback;
 
   static const String channelRemindersId = 'bounty_reminders_channel';
   static const String channelAlarmsId = 'bounty_alarms_channel';
 
+  void setPendingActionsListener(VoidCallback? callback) {
+    _onPendingActionsCallback = callback;
+  }
+
   Future<void> init() async {
     if (_isInitialized || TaskController.isTesting) return;
 
-    // 1. Initialize timezone (fetch real local timezone from device)
+    if (GetPlatform.isAndroid) {
+      _nativeChannel.setMethodCallHandler((call) async {
+        if (call.method == 'onPendingActionsAvailable') {
+          _onPendingActionsCallback?.call();
+        }
+      });
+    }
+
     tz.initializeTimeZones();
     try {
       final timeZoneInfo = await FlutterTimezone.getLocalTimezone();
@@ -137,7 +201,6 @@ class NotificationService {
       // Fallback
     }
 
-    // 2. Initialize android notification settings
     const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
     const darwinSettings = DarwinInitializationSettings(
       requestAlertPermission: true,
@@ -158,7 +221,6 @@ class NotificationService {
       onDidReceiveBackgroundNotificationResponse: notificationTapBackground,
     );
 
-    // 3. Create Android notification channels
     final android = _plugin.resolvePlatformSpecificImplementation<
         AndroidFlutterLocalNotificationsPlugin>();
     if (android != null) {
@@ -185,39 +247,118 @@ class NotificationService {
 
       await android.createNotificationChannel(reminderChannel);
       await android.createNotificationChannel(alarmChannel);
+
+      // Clear any legacy plugin-scheduled alarms so native engine is single source of truth on Android
+      try {
+        await _plugin.cancelAll();
+      } catch (_) {}
     }
 
     _isInitialized = true;
   }
 
   Future<bool> requestPermissions() async {
-    final android = _plugin.resolvePlatformSpecificImplementation<
-        AndroidFlutterLocalNotificationsPlugin>();
-    if (android != null) {
-      final notif = await android.requestNotificationsPermission();
-      await android.requestExactAlarmsPermission();
-      await android.requestFullScreenIntentPermission();
-      
-      // Request background execution and battery optimizations on Android 14+
-      if (await Permission.ignoreBatteryOptimizations.isDenied) {
-        await Permission.ignoreBatteryOptimizations.request();
-      }
-      if (await Permission.systemAlertWindow.isDenied) {
-        await Permission.systemAlertWindow.request();
+    if (TaskController.isTesting) return true;
+    if (GetPlatform.isAndroid) {
+      final android = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      bool notifGranted = true;
+      if (android != null) {
+        try {
+          notifGranted = await android.requestNotificationsPermission() ?? false;
+        } catch (_) {}
       }
 
-      return notif ?? false;
+      try {
+        final status = await getAndroidPermissionStatuses();
+        if (!status.batteryOptimization && await Permission.ignoreBatteryOptimizations.isDenied) {
+          await Permission.ignoreBatteryOptimizations.request();
+        }
+        if (!status.exactAlarm && android != null) {
+          await android.requestExactAlarmsPermission();
+        }
+        if (!status.fullScreenIntent && android != null) {
+          await android.requestFullScreenIntentPermission();
+        }
+        if (!status.overlay && await Permission.systemAlertWindow.isDenied) {
+          await Permission.systemAlertWindow.request();
+        }
+      } catch (_) {}
+
+      return notifGranted;
     }
     return true;
   }
 
   Future<bool> areNotificationsEnabled() async {
-    final android = _plugin.resolvePlatformSpecificImplementation<
-        AndroidFlutterLocalNotificationsPlugin>();
-    if (android != null) {
-      return await android.areNotificationsEnabled() ?? false;
+    if (TaskController.isTesting) return true;
+    if (GetPlatform.isAndroid) {
+      final status = await getAndroidPermissionStatuses();
+      return status.notifications;
     }
     return true;
+  }
+
+  Future<AndroidPermissionStatuses> getAndroidPermissionStatuses() async {
+    if (!GetPlatform.isAndroid || TaskController.isTesting) {
+      return AndroidPermissionStatuses.fromMap(null);
+    }
+    try {
+      final map = await _nativeChannel.invokeMapMethod<dynamic, dynamic>('getPermissionStatuses');
+      return AndroidPermissionStatuses.fromMap(map);
+    } catch (_) {
+      return AndroidPermissionStatuses.fromMap(null);
+    }
+  }
+
+  Future<void> openAndroidSetting(String methodName) async {
+    if (!GetPlatform.isAndroid || TaskController.isTesting) return;
+    try {
+      await _nativeChannel.invokeMethod(methodName);
+    } catch (_) {}
+  }
+
+  Future<void> setGuardianEnabled(bool enabled) async {
+    if (!GetPlatform.isAndroid || TaskController.isTesting) return;
+    try {
+      await _nativeChannel.invokeMethod('setGuardianEnabled', {'enabled': enabled});
+    } catch (_) {}
+  }
+
+  Future<void> stopActiveAlarm() async {
+    if (!GetPlatform.isAndroid || TaskController.isTesting) return;
+    try {
+      await _nativeChannel.invokeMethod('stopActiveAlarm');
+    } catch (_) {}
+  }
+
+  Future<bool> testAlarmInSeconds({int seconds = 5}) async {
+    if (!GetPlatform.isAndroid || TaskController.isTesting) return false;
+    try {
+      final ok = await _nativeChannel.invokeMethod<bool>('testAlarmInSeconds', {'seconds': seconds});
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> testOverlayNow() async {
+    if (!GetPlatform.isAndroid || TaskController.isTesting) return;
+    try {
+      await _nativeChannel.invokeMethod('testOverlayNow');
+    } catch (_) {}
+  }
+
+  Future<List<Map<String, dynamic>>> consumePendingActions() async {
+    if (!GetPlatform.isAndroid || TaskController.isTesting) return [];
+    try {
+      final raw = await _nativeChannel.invokeMethod<String>('consumePendingActions');
+      if (raw == null || raw.isEmpty || raw == '[]') return [];
+      final List<dynamic> decoded = jsonDecode(raw);
+      return decoded.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+    } catch (_) {
+      return [];
+    }
   }
 
   int _getNotificationId(String id, {int offset = 0}) {
@@ -227,6 +368,41 @@ class NotificationService {
   Future<void> scheduleTaskAlarmOrReminder(TaskModel task) async {
     if (TaskController.isTesting) return;
     if (!_isInitialized) await init();
+
+    if (GetPlatform.isAndroid) {
+      await _nativeChannel.invokeMethod('cancelAlarm', {'id': task.id, 'type': 'alarm'});
+      await _nativeChannel.invokeMethod('cancelAlarm', {'id': task.id, 'type': 'reminder'});
+
+      if (task.isCompleted || task.deadline == null) return;
+      final now = DateTime.now();
+      if (task.deadline!.isBefore(now)) return;
+
+      if (task.hasAlarm || task.hasReminder) {
+        final type = task.hasAlarm ? 'alarm' : 'reminder';
+        final body = task.description?.isNotEmpty == true
+            ? task.description!
+            : (task.hasAlarm
+                ? '截止时间已到，完成任务可获取 ${task.coinReward} 金币奖励！'
+                : '已到达计划完成时间，及时完成保持自律！');
+        try {
+          await _nativeChannel.invokeMethod('scheduleAlarm', {
+            'id': task.id,
+            'type': type,
+            'title': task.title,
+            'body': body,
+            'triggerAtMillis': task.deadline!.millisecondsSinceEpoch,
+            'coinReward': task.coinReward,
+            'ringtonePath': task.ringtonePath,
+            'isDaily': false,
+            'hour': task.deadline!.hour,
+            'minute': task.deadline!.minute,
+          });
+        } catch (e) {
+          debugPrint("Native schedule task notification failed: $e");
+        }
+      }
+      return;
+    }
 
     final reminderId = _getNotificationId(task.id, offset: 0);
     final alarmId = _getNotificationId(task.id, offset: 1);
@@ -249,28 +425,7 @@ class NotificationService {
           'title': task.title,
         });
 
-        final androidDetails = AndroidNotificationDetails(
-          channelAlarmsId,
-          '任务截止强闹钟',
-          channelDescription: '任务截止时间高优先级强提醒闹钟',
-          importance: Importance.max,
-          priority: Priority.max,
-          playSound: true,
-          sound: const RawResourceAndroidNotificationSound('jackpot'),
-          audioAttributesUsage: AudioAttributesUsage.alarm,
-          fullScreenIntent: true,
-          enableVibration: true,
-          vibrationPattern: Int64List.fromList([0, 1000, 500, 1000, 500, 1000, 500, 1000]),
-          additionalFlags: Int32List.fromList([4]), // FLAG_INSISTENT: 持续发声
-          category: AndroidNotificationCategory.alarm,
-          actions: <AndroidNotificationAction>[
-            const AndroidNotificationAction('snooze', '稍后 10 分钟', showsUserInterface: false),
-            const AndroidNotificationAction('complete', '立即完成', showsUserInterface: false),
-          ],
-        );
-
         final notifDetails = NotificationDetails(
-          android: androidDetails,
           iOS: const DarwinNotificationDetails(
             sound: 'jackpot.wav',
             presentAlert: true,
@@ -287,7 +442,7 @@ class NotificationService {
               : '截止时间已到，完成任务可获取 ${task.coinReward} 金币奖励！',
           scheduledDate: scheduledDate,
           notificationDetails: notifDetails,
-          androidScheduleMode: AndroidScheduleMode.alarmClock, // 强制离线触发
+          androidScheduleMode: AndroidScheduleMode.alarmClock,
           payload: payload,
         );
       } else if (task.hasReminder) {
@@ -297,22 +452,7 @@ class NotificationService {
           'title': task.title,
         });
 
-        const androidDetails = AndroidNotificationDetails(
-          channelRemindersId,
-          '待办与打卡提醒',
-          channelDescription: '任务到期与每日习惯打卡通知',
-          importance: Importance.high,
-          priority: Priority.high,
-          playSound: true,
-          enableVibration: true,
-          category: AndroidNotificationCategory.reminder,
-          actions: <AndroidNotificationAction>[
-            AndroidNotificationAction('complete', '标记完成', showsUserInterface: false),
-          ],
-        );
-
         const notifDetails = NotificationDetails(
-          android: androidDetails,
           iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true),
         );
 
@@ -329,7 +469,6 @@ class NotificationService {
         );
       }
     } catch (e) {
-      // 忽略因 Android 14+ 缺少精确闹钟权限导致的异常，防止重构崩溃
       debugPrint("Schedule task notification failed: $e");
     }
   }
@@ -337,6 +476,13 @@ class NotificationService {
   Future<void> cancelTaskNotification(String taskId) async {
     if (TaskController.isTesting) return;
     if (!_isInitialized) await init();
+    if (GetPlatform.isAndroid) {
+      try {
+        await _nativeChannel.invokeMethod('cancelAlarm', {'id': taskId, 'type': 'alarm'});
+        await _nativeChannel.invokeMethod('cancelAlarm', {'id': taskId, 'type': 'reminder'});
+      } catch (_) {}
+      return;
+    }
     await _plugin.cancel(id: _getNotificationId(taskId, offset: 0));
     await _plugin.cancel(id: _getNotificationId(taskId, offset: 1));
   }
@@ -345,8 +491,12 @@ class NotificationService {
     if (TaskController.isTesting) return;
     if (!_isInitialized) await init();
 
-    final checkInId = _getNotificationId(checkIn.id, offset: 2);
-    await _plugin.cancel(id: checkInId);
+    if (GetPlatform.isAndroid) {
+      await _nativeChannel.invokeMethod('cancelAlarm', {'id': checkIn.id, 'type': 'checkin'});
+    } else {
+      final checkInId = _getNotificationId(checkIn.id, offset: 2);
+      await _plugin.cancel(id: checkInId);
+    }
 
     if (checkIn.reminderTime == null || checkIn.reminderTime!.isEmpty) return;
 
@@ -362,6 +512,27 @@ class NotificationService {
       scheduled = scheduled.add(const Duration(days: 1));
     }
 
+    if (GetPlatform.isAndroid) {
+      try {
+        await _nativeChannel.invokeMethod('scheduleAlarm', {
+          'id': checkIn.id,
+          'type': 'checkin',
+          'title': checkIn.title,
+          'body': '到点打卡啦！坚持打卡可获得金币奖励哦！',
+          'triggerAtMillis': scheduled.millisecondsSinceEpoch,
+          'coinReward': checkIn.levelIndex == 0 ? 1 : 3,
+          'ringtonePath': null,
+          'isDaily': true,
+          'hour': hour,
+          'minute': minute,
+        });
+      } catch (e) {
+        debugPrint("Native schedule checkin notification failed: $e");
+      }
+      return;
+    }
+
+    final checkInId = _getNotificationId(checkIn.id, offset: 2);
     final scheduledDate = tz.TZDateTime.from(scheduled, tz.local);
 
     final payload = jsonEncode({
@@ -370,22 +541,7 @@ class NotificationService {
       'title': checkIn.title,
     });
 
-    const androidDetails = AndroidNotificationDetails(
-      channelRemindersId,
-      '待办与打卡提醒',
-      channelDescription: '任务到期与每日习惯打卡通知',
-      importance: Importance.high,
-      priority: Priority.high,
-      playSound: true,
-      enableVibration: true,
-      category: AndroidNotificationCategory.reminder,
-      actions: <AndroidNotificationAction>[
-        AndroidNotificationAction('complete', '立即打卡', showsUserInterface: false),
-      ],
-    );
-
     const notifDetails = NotificationDetails(
-      android: androidDetails,
       iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true),
     );
 
@@ -408,6 +564,12 @@ class NotificationService {
   Future<void> cancelCheckInNotification(String checkInId) async {
     if (TaskController.isTesting) return;
     if (!_isInitialized) await init();
+    if (GetPlatform.isAndroid) {
+      try {
+        await _nativeChannel.invokeMethod('cancelAlarm', {'id': checkInId, 'type': 'checkin'});
+      } catch (_) {}
+      return;
+    }
     await _plugin.cancel(id: _getNotificationId(checkInId, offset: 2));
   }
 
@@ -428,6 +590,12 @@ class NotificationService {
       if (checkIn.reminderTime != null && checkIn.reminderTime!.isNotEmpty) {
         await scheduleCheckInReminder(checkIn);
       }
+    }
+
+    if (GetPlatform.isAndroid) {
+      try {
+        await _nativeChannel.invokeMethod('syncGuardian');
+      } catch (_) {}
     }
   }
 }
