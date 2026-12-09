@@ -365,7 +365,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                                   side: BorderSide(color: timeOption == "countdown" ? Theme.of(context).primaryColor : Theme.of(context).dividerColor),
                                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                                 ),
-                                onPressed: () => setModalState(() => timeOption = "countdown"),
+                                onPressed: () => setModalState(() {
+                                  timeOption = "countdown";
+                                  if (!hasAlarm && !hasReminder) {
+                                    hasReminder = true;
+                                  }
+                                }),
                                 child: Text('time_countdown'.tr, style: TextStyle(color: timeOption == "countdown" ? Theme.of(context).primaryColor : Theme.of(context).textTheme.bodyLarge?.color)),
                               ),
                             ),
@@ -379,7 +384,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                                   side: BorderSide(color: timeOption == "deadline" ? Theme.of(context).primaryColor : Theme.of(context).dividerColor),
                                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                                 ),
-                                onPressed: () => setModalState(() => timeOption = "deadline"),
+                                onPressed: () => setModalState(() {
+                                  timeOption = "deadline";
+                                  if (!hasAlarm && !hasReminder) {
+                                    hasReminder = true;
+                                  }
+                                }),
                                 child: Text('time_deadline'.tr, style: TextStyle(color: timeOption == "deadline" ? Theme.of(context).primaryColor : Theme.of(context).textTheme.bodyLarge?.color)),
                               ),
                             ),

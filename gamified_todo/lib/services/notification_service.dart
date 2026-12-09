@@ -122,6 +122,9 @@ class AndroidPermissionStatuses {
   final bool guardianEnabled;
   final bool guardianRunning;
   final int pendingCount;
+  final bool systemClockSyncEnabled;
+  final String guardianError;
+  final String brand;
 
   const AndroidPermissionStatuses({
     required this.notifications,
@@ -132,6 +135,9 @@ class AndroidPermissionStatuses {
     required this.guardianEnabled,
     required this.guardianRunning,
     required this.pendingCount,
+    this.systemClockSyncEnabled = true,
+    this.guardianError = '',
+    this.brand = '',
   });
 
   factory AndroidPermissionStatuses.fromMap(Map<dynamic, dynamic>? map) {
@@ -145,6 +151,9 @@ class AndroidPermissionStatuses {
         guardianEnabled: true,
         guardianRunning: false,
         pendingCount: 0,
+        systemClockSyncEnabled: true,
+        guardianError: '',
+        brand: '',
       );
     }
     return AndroidPermissionStatuses(
@@ -156,6 +165,9 @@ class AndroidPermissionStatuses {
       guardianEnabled: map['guardianEnabled'] != false,
       guardianRunning: map['guardianRunning'] == true,
       pendingCount: (map['pendingCount'] as num?)?.toInt() ?? 0,
+      systemClockSyncEnabled: map['systemClockSyncEnabled'] != false,
+      guardianError: (map['guardianError'] as String?) ?? '',
+      brand: (map['brand'] as String?) ?? '',
     );
   }
 
@@ -325,6 +337,23 @@ class NotificationService {
     } catch (_) {}
   }
 
+  Future<void> setSystemClockSyncEnabled(bool enabled) async {
+    if (!GetPlatform.isAndroid || TaskController.isTesting) return;
+    try {
+      await _nativeChannel.invokeMethod('setSystemClockSyncEnabled', {'enabled': enabled});
+    } catch (_) {}
+  }
+
+  Future<bool> testSystemClockNextMinute() async {
+    if (!GetPlatform.isAndroid || TaskController.isTesting) return false;
+    try {
+      final ok = await _nativeChannel.invokeMethod<bool>('testSystemClockNextMinute');
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> stopActiveAlarm() async {
     if (!GetPlatform.isAndroid || TaskController.isTesting) return;
     try {
@@ -365,7 +394,10 @@ class NotificationService {
     return (id.hashCode + offset) & 0x7FFFFFFF;
   }
 
-  Future<void> scheduleTaskAlarmOrReminder(TaskModel task) async {
+  Future<void> scheduleTaskAlarmOrReminder(
+    TaskModel task, {
+    bool syncSystemClock = false,
+  }) async {
     if (TaskController.isTesting) return;
     if (!_isInitialized) await init();
 
@@ -397,6 +429,14 @@ class NotificationService {
             'hour': task.deadline!.hour,
             'minute': task.deadline!.minute,
           });
+          if (syncSystemClock && task.hasAlarm) {
+            await _nativeChannel.invokeMethod('syncTaskToSystemClock', {
+              'id': task.id,
+              'triggerAtMillis': task.deadline!.millisecondsSinceEpoch,
+              'title': task.title,
+              'force': false,
+            });
+          }
         } catch (e) {
           debugPrint("Native schedule task notification failed: $e");
         }

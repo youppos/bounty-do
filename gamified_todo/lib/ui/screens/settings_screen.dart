@@ -782,6 +782,52 @@ class _AndroidAlarmDiagnosticsSectionState extends State<_AndroidAlarmDiagnostic
         borderRadius: BorderRadius.circular(16),
         child: Column(
           children: [
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.amber.withOpacity(isDark ? 0.14 : 0.10),
+                border: Border(
+                  bottom: BorderSide(
+                    color: isDark ? Colors.white12 : Colors.black.withOpacity(0.05),
+                    width: 1,
+                  ),
+                ),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.info_outline_rounded, color: Colors.amber.shade700, size: 20),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'coloros_swipe_warning_title'.tr,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: isDark ? Colors.amber.shade200 : Colors.amber.shade900,
+                            fontFamily: 'Inter',
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'coloros_swipe_warning_body'.tr,
+                          style: TextStyle(
+                            fontSize: 12,
+                            height: 1.45,
+                            color: isDark ? Colors.white70 : Colors.black87,
+                            fontFamily: 'Inter',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
             _buildPermissionRow(
               context: context,
               title: 'perm_notif'.tr,
@@ -838,6 +884,33 @@ class _AndroidAlarmDiagnosticsSectionState extends State<_AndroidAlarmDiagnostic
             ),
             _buildActionRow(
               context: context,
+              title: 'system_clock_sync_title'.tr,
+              subtitle: 'system_clock_sync_desc'.tr,
+              icon: Icons.access_alarm_rounded,
+              iconColor: Colors.deepPurple.shade400,
+              onTap: () async {
+                final nextVal = !_status.systemClockSyncEnabled;
+                await NotificationService().setSystemClockSyncEnabled(nextVal);
+                await _refreshStatus();
+              },
+              trailing: Switch.adaptive(
+                value: _status.systemClockSyncEnabled,
+                onChanged: (val) async {
+                  await NotificationService().setSystemClockSyncEnabled(val);
+                  await _refreshStatus();
+                },
+              ),
+            ),
+            _buildActionRow(
+              context: context,
+              title: 'open_app_details_title'.tr,
+              subtitle: 'open_app_details_desc'.tr,
+              icon: Icons.tune_rounded,
+              iconColor: Colors.indigo.shade400,
+              onTap: () => NotificationService().openAndroidSetting('openAppDetails'),
+            ),
+            _buildActionRow(
+              context: context,
               title: 'auto_start_permission'.tr,
               icon: Icons.rocket_launch_outlined,
               iconColor: Colors.blue.shade600,
@@ -873,6 +946,26 @@ class _AndroidAlarmDiagnosticsSectionState extends State<_AndroidAlarmDiagnostic
                     colorText: isDark ? Colors.white : Colors.black87,
                     margin: const EdgeInsets.all(16),
                     duration: const Duration(seconds: 4),
+                  );
+                }
+              },
+            ),
+            _buildActionRow(
+              context: context,
+              title: 'test_system_clock_next_min'.tr,
+              icon: Icons.alarm_add_rounded,
+              iconColor: Colors.deepOrange,
+              onTap: () async {
+                final ok = await NotificationService().testSystemClockNextMinute();
+                if (mounted) {
+                  Get.snackbar(
+                    'perm_diagnostics_title'.tr,
+                    ok ? 'test_system_clock_started'.tr : 'test_system_clock_failed'.tr,
+                    snackPosition: SnackPosition.BOTTOM,
+                    backgroundColor: isDark ? Colors.grey.shade900 : Colors.white,
+                    colorText: isDark ? Colors.white : Colors.black87,
+                    margin: const EdgeInsets.all(16),
+                    duration: const Duration(seconds: 5),
                   );
                 }
               },

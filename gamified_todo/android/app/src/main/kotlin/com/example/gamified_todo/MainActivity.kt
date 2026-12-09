@@ -11,12 +11,14 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.AlarmClock
 import android.provider.Settings
 import android.view.WindowManager
 import androidx.core.app.NotificationManagerCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.util.Calendar
 
 class MainActivity : FlutterActivity() {
 
@@ -54,6 +56,7 @@ class MainActivity : FlutterActivity() {
             )
         }
         AlarmNotificationHelper.ensureChannels(this)
+        KeepAliveForegroundService.syncState(this)
     }
 
     override fun onResume() {
@@ -186,6 +189,54 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
 
+                "openAppDetails" -> {
+                    openAppDetailsSettings()
+                    result.success(true)
+                }
+
+                "getDeviceInfo" -> {
+                    result.success(
+                        mapOf(
+                            "manufacturer" to (Build.MANUFACTURER ?: ""),
+                            "brand" to (Build.BRAND ?: ""),
+                            "model" to (Build.MODEL ?: ""),
+                            "sdkInt" to Build.VERSION.SDK_INT
+                        )
+                    )
+                }
+
+                "setSystemAlarm" -> {
+                    val hour = call.argument<Int>("hour") ?: 0
+                    val minute = call.argument<Int>("minute") ?: 0
+                    val message = call.argument<String>("message") ?: "Bounty-Do"
+                    result.success(setSystemClockAlarm(hour, minute, message))
+                }
+
+                "setSystemClockSyncEnabled" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: true
+                    AlarmStorage.setSystemClockSyncEnabled(this, enabled)
+                    result.success(true)
+                }
+
+                "syncTaskToSystemClock" -> {
+                    val id = call.argument<String>("id") ?: ""
+                    val triggerAtMillis = call.argument<Number>("triggerAtMillis")?.toLong() ?: 0L
+                    val title = call.argument<String>("title") ?: "任务提醒"
+                    val force = call.argument<Boolean>("force") ?: false
+                    result.success(syncSystemClockAlarm(id, triggerAtMillis, title, force))
+                }
+
+                "testSystemClockNextMinute" -> {
+                    val nextMillis = System.currentTimeMillis() + 65_000L
+                    val ok = syncSystemClockAlarm(
+                        id = "test_sys_${System.currentTimeMillis()}",
+                        triggerAtMillis = nextMillis,
+                        title = "防划后台系统闹钟测试",
+                        force = true
+                    )
+                    result.success(ok)
+                }
+
                 "testAlarmInSeconds" -> {
                     val seconds = call.argument<Int>("seconds") ?: 5
                     val triggerAt = System.currentTimeMillis() + seconds * 1000L
@@ -267,8 +318,67 @@ class MainActivity : FlutterActivity() {
             "overlay" to overlayGranted,
             "guardianEnabled" to AlarmStorage.isGuardianEnabled(this),
             "guardianRunning" to KeepAliveForegroundService.isRunning,
-            "pendingCount" to AlarmStorage.getAllAlarms(this).size
+            "pendingCount" to AlarmStorage.getAllAlarms(this).size,
+            "guardianError" to (KeepAliveForegroundService.lastStartError ?: ""),
+            "systemClockSyncEnabled" to AlarmStorage.isSystemClockSyncEnabled(this),
+            "brand" to (Build.BRAND ?: ""),
+            "manufacturer" to (Build.MANUFACTURER ?: "")
         )
+    }
+
+    private fun syncSystemClockAlarm(
+        id: String,
+        triggerAtMillis: Long,
+        title: String,
+        force: Boolean = false
+    ): Boolean {
+        if (!force && !AlarmStorage.isSystemClockSyncEnabled(this)) {
+            return false
+        }
+        val now = System.currentTimeMillis()
+        if (triggerAtMillis <= now || (triggerAtMillis - now) > 24 * 3600_000L) {
+            return false
+        }
+
+        val nowCal = Calendar.getInstance().apply { timeInMillis = now }
+        val targetCal = Calendar.getInstance().apply { timeInMillis = triggerAtMillis }
+        if (targetCal.get(Calendar.YEAR) == nowCal.get(Calendar.YEAR) &&
+            targetCal.get(Calendar.DAY_OF_YEAR) == nowCal.get(Calendar.DAY_OF_YEAR) &&
+            targetCal.get(Calendar.HOUR_OF_DAY) == nowCal.get(Calendar.HOUR_OF_DAY) &&
+            targetCal.get(Calendar.MINUTE) == nowCal.get(Calendar.MINUTE)
+        ) {
+            targetCal.add(Calendar.MINUTE, 1)
+        }
+
+        val hour = targetCal.get(Calendar.HOUR_OF_DAY)
+        val minute = targetCal.get(Calendar.MINUTE)
+
+        if (!force && id.isNotEmpty() && !AlarmStorage.markSystemClockSyncedIfNew(this, id, hour, minute)) {
+            return true
+        }
+
+        return setSystemClockAlarm(hour, minute, "⏰ [Bounty-Do] $title")
+    }
+
+    /**
+     * Writes a one-shot alarm into the system Clock app. The system clock is whitelisted by every OEM,
+     * so it still rings even after the user swipes Bounty-Do away (which force-stops third-party apps on ColorOS etc).
+     */
+    private fun setSystemClockAlarm(hour: Int, minute: Int, message: String): Boolean {
+        val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+            putExtra(AlarmClock.EXTRA_HOUR, hour)
+            putExtra(AlarmClock.EXTRA_MINUTES, minute)
+            putExtra(AlarmClock.EXTRA_MESSAGE, message)
+            putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+            putExtra(AlarmClock.EXTRA_VIBRATE, true)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun openExactAlarmSettings() {
@@ -357,12 +467,14 @@ class MainActivity : FlutterActivity() {
 
     private fun openAutoStartOrDetails() {
         val candidates = listOf(
+            // OPPO / OnePlus / Realme (ColorOS 11+ / OxygenOS 13+)
+            ComponentName("com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity"),
+            ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
+            ComponentName("com.oplus.safecenter", "com.oplus.safecenter.startupapp.StartupAppListActivity"),
+            ComponentName("com.coloros.safecenter", "com.coloros.privacypermissionsentry.PermissionTopActivity"),
+            ComponentName("com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity"),
             // Xiaomi / Redmi / HyperOS / MIUI
             ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
-            // OPPO / OnePlus / Realme / ColorOS
-            ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
-            ComponentName("com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity"),
-            ComponentName("com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity"),
             // vivo / iQOO / OriginOS
             ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
             ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"),
@@ -377,16 +489,16 @@ class MainActivity : FlutterActivity() {
             ComponentName("com.samsung.android.lool", "com.samsung.android.sm.battery.ui.BatteryActivity")
         )
 
+        // Note: on Android 11+ resolveActivity() returns null for other packages without <queries>,
+        // so just try to launch each candidate and catch failures.
         for (component in candidates) {
             try {
                 val intent = Intent().apply {
                     setComponent(component)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                if (packageManager.resolveActivity(intent, 0) != null) {
-                    startActivity(intent)
-                    return
-                }
+                startActivity(intent)
+                return
             } catch (_: Exception) {
             }
         }

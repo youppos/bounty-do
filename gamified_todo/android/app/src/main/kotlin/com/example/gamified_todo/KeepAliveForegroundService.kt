@@ -26,15 +26,18 @@ class KeepAliveForegroundService : Service() {
         var isRunning: Boolean = false
             private set
 
+        @Volatile
+        var lastStartError: String? = null
+
         fun syncState(context: Context) {
             val appContext = context.applicationContext
             val enabled = AlarmStorage.isGuardianEnabled(appContext)
-            val alarms = AlarmStorage.getAllAlarms(appContext)
-            if (enabled && alarms.isNotEmpty()) {
+            if (enabled) {
                 try {
                     val intent = Intent(appContext, KeepAliveForegroundService::class.java)
                     ContextCompat.startForegroundService(appContext, intent)
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    lastStartError = e.javaClass.simpleName + ": " + (e.message ?: "")
                 }
             } else {
                 try {
@@ -86,14 +89,35 @@ class KeepAliveForegroundService : Service() {
             nextTimeStr
         )
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                AlarmNotificationHelper.GUARDIAN_NOTIFICATION_ID,
-                notif,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
-        } else {
-            startForeground(AlarmNotificationHelper.GUARDIAN_NOTIFICATION_ID, notif)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    AlarmNotificationHelper.GUARDIAN_NOTIFICATION_ID,
+                    notif,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else {
+                startForeground(AlarmNotificationHelper.GUARDIAN_NOTIFICATION_ID, notif)
+            }
+            lastStartError = null
+        } catch (e: Exception) {
+            // Some OEM ROMs reject specialUse; fall back to mediaPlayback type
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(
+                        AlarmNotificationHelper.GUARDIAN_NOTIFICATION_ID,
+                        notif,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                    )
+                } else {
+                    startForeground(AlarmNotificationHelper.GUARDIAN_NOTIFICATION_ID, notif)
+                }
+                lastStartError = null
+            } catch (e2: Exception) {
+                lastStartError = e2.javaClass.simpleName + ": " + (e2.message ?: "")
+                isRunning = false
+                stopSelf()
+            }
         }
     }
 
@@ -105,11 +129,6 @@ class KeepAliveForegroundService : Service() {
 
         val now = System.currentTimeMillis()
         val alarms = AlarmStorage.getAllAlarms(this)
-        if (alarms.isEmpty()) {
-            stopSelf()
-            return
-        }
-
         for (entry in alarms) {
             if (now >= entry.triggerAtMillis) {
                 NativeAlarmReceiver.triggerEntry(this, entry)
@@ -122,7 +141,7 @@ class KeepAliveForegroundService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
         val appContext = applicationContext
-        if (AlarmStorage.isGuardianEnabled(appContext) && AlarmStorage.getAllAlarms(appContext).isNotEmpty()) {
+        if (AlarmStorage.isGuardianEnabled(appContext)) {
             try {
                 val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
                 val reviveIntent = Intent(appContext, ReviveGuardianReceiver::class.java)

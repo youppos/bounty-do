@@ -69,6 +69,8 @@ object AlarmStorage {
     private const val PREFS_NAME = "bounty_native_alarms"
     private const val KEY_ALARMS = "scheduled_alarms_json"
     private const val KEY_GUARDIAN_ENABLED = "guardian_enabled"
+    private const val KEY_SYSTEM_CLOCK_SYNC_ENABLED = "system_clock_sync_enabled"
+    private const val KEY_SYNCED_SYSTEM_CLOCK = "synced_system_clock_json"
     private const val KEY_PENDING_ACTIONS = "pending_actions_json"
     private const val KEY_RECENT_TRIGGERS = "recent_triggers_json"
 
@@ -128,6 +130,40 @@ object AlarmStorage {
 
     fun setGuardianEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_GUARDIAN_ENABLED, enabled).commit()
+    }
+
+    fun isSystemClockSyncEnabled(context: Context): Boolean {
+        return prefs(context).getBoolean(KEY_SYSTEM_CLOCK_SYNC_ENABLED, true)
+    }
+
+    fun setSystemClockSyncEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SYSTEM_CLOCK_SYNC_ENABLED, enabled).commit()
+    }
+
+    @Synchronized
+    fun markSystemClockSyncedIfNew(context: Context, id: String, hour: Int, minute: Int): Boolean {
+        val now = System.currentTimeMillis()
+        val raw = prefs(context).getString(KEY_SYNCED_SYSTEM_CLOCK, "{}") ?: "{}"
+        val obj = try {
+            JSONObject(raw)
+        } catch (_: Exception) {
+            JSONObject()
+        }
+
+        val keys = obj.keys().asSequence().toList()
+        for (k in keys) {
+            if (now - obj.optLong(k, 0L) > 24 * 3600_000L) {
+                obj.remove(k)
+            }
+        }
+
+        val syncKey = "${id}_${hour}_${minute}"
+        if (obj.has(syncKey)) {
+            return false
+        }
+        obj.put(syncKey, now)
+        prefs(context).edit().putString(KEY_SYNCED_SYSTEM_CLOCK, obj.toString()).commit()
+        return true
     }
 
     @Synchronized

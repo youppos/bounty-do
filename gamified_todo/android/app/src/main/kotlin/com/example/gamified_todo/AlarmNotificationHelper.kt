@@ -15,7 +15,7 @@ import androidx.core.app.NotificationCompat
 object AlarmNotificationHelper {
     const val CHANNEL_ALARMS_ID = "bounty_alarms_channel_v2"
     const val CHANNEL_REMINDERS_ID = "bounty_reminders_channel_v2"
-    const val CHANNEL_GUARDIAN_ID = "bounty_guardian_channel_v1"
+    const val CHANNEL_GUARDIAN_ID = "bounty_guardian_channel_v2"
 
     const val GUARDIAN_NOTIFICATION_ID = 990001
     const val BASE_ALARM_SERVICE_NOTIFICATION_ID = 990100
@@ -65,16 +65,21 @@ object AlarmNotificationHelper {
         }
 
         if (manager.getNotificationChannel(CHANNEL_GUARDIAN_ID) == null) {
+            // IMPORTANCE_DEFAULT (silent) so ColorOS / HyperOS do not fold it into hidden "silent notifications"
             val guardianChannel = NotificationChannel(
                 CHANNEL_GUARDIAN_ID,
                 "后台闹钟守护服务",
-                NotificationManager.IMPORTANCE_LOW
+                NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
                 description = "保持离线闹钟与悬浮提醒在后台准时触发"
                 enableVibration(false)
                 setSound(null, null)
                 setShowBadge(false)
-                lockscreenVisibility = Notification.VISIBILITY_SECRET
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+            try {
+                manager.deleteNotificationChannel("bounty_guardian_channel_v1")
+            } catch (_: Exception) {
             }
             manager.createNotificationChannel(guardianChannel)
         }
@@ -101,8 +106,9 @@ object AlarmNotificationHelper {
             .setContentText(contentText)
             .setOngoing(true)
             .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(contentPi)
             .build()
     }

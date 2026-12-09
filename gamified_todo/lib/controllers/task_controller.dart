@@ -309,7 +309,7 @@ class TaskController extends GetxController with WidgetsBindingObserver {
   void addTask(TaskModel task) {
     tasks.add(task);
     _saveTasks();
-    NotificationService().scheduleTaskAlarmOrReminder(task);
+    NotificationService().scheduleTaskAlarmOrReminder(task, syncSystemClock: true);
   }
 
   // 更新任务
@@ -318,7 +318,7 @@ class TaskController extends GetxController with WidgetsBindingObserver {
     if (index != -1) {
       tasks[index] = updatedTask;
       _saveTasks();
-      NotificationService().scheduleTaskAlarmOrReminder(updatedTask);
+      NotificationService().scheduleTaskAlarmOrReminder(updatedTask, syncSystemClock: true);
     }
   }
 
@@ -392,7 +392,7 @@ class TaskController extends GetxController with WidgetsBindingObserver {
     if (index != -1) {
       tasks[index] = tasks[index].copyWith(hasAlarm: !tasks[index].hasAlarm);
       _saveTasks();
-      NotificationService().scheduleTaskAlarmOrReminder(tasks[index]);
+      NotificationService().scheduleTaskAlarmOrReminder(tasks[index], syncSystemClock: true);
     }
   }
 
@@ -595,7 +595,7 @@ class TaskController extends GetxController with WidgetsBindingObserver {
       // 移出已触发列表，使其到期时能再次触发
       _triggeredAlarmTaskIds.remove(id);
       _saveTasks();
-      NotificationService().scheduleTaskAlarmOrReminder(tasks[index]);
+      NotificationService().scheduleTaskAlarmOrReminder(tasks[index], syncSystemClock: true);
       if (Get.isDialogOpen == true) {
         Get.back(); // 关闭闹钟弹窗
       }
