@@ -261,6 +261,20 @@ class AlarmForegroundService : Service() {
             }
 
             if (!loaded) {
+                try {
+                    val presetFile = SystemRingtoneHelper.getOrCreatePresetAlarmWavFile(
+                        this,
+                        isCoin = ringtonePath == "audio/coin.wav"
+                    )
+                    if (presetFile.exists() && presetFile.length() > 44L) {
+                        player.setDataSource(presetFile.absolutePath)
+                        loaded = true
+                    }
+                } catch (_: Exception) {
+                }
+            }
+
+            if (!loaded) {
                 val resId = if (ringtonePath == "audio/coin.wav") R.raw.coin else R.raw.jackpot
                 val uri = Uri.parse("android.resource://$packageName/$resId")
                 try {

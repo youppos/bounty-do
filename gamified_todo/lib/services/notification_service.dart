@@ -344,10 +344,47 @@ class NotificationService {
     } catch (_) {}
   }
 
+  Future<String?> persistCustomRingtone({
+    String? sourcePath,
+    required String fileName,
+    String? base64Data,
+  }) async {
+    if (!GetPlatform.isAndroid || TaskController.isTesting) return sourcePath;
+    try {
+      return await _nativeChannel.invokeMethod<String>('persistCustomRingtone', {
+        'sourcePath': sourcePath,
+        'fileName': fileName,
+        'base64Data': base64Data,
+      });
+    } catch (_) {
+      return sourcePath;
+    }
+  }
+
   Future<bool> testSystemClockNextMinute() async {
     if (!GetPlatform.isAndroid || TaskController.isTesting) return false;
     try {
-      final ok = await _nativeChannel.invokeMethod<bool>('testSystemClockNextMinute');
+      String ringtoneType = 'preset';
+      String? ringtonePath = 'audio/jackpot.wav';
+      String ringtoneName = '宝藏金币 (默认)';
+
+      if (Get.isRegistered<TaskController>()) {
+        final taskController = Get.find<TaskController>();
+        for (final t in taskController.tasks.reversed) {
+          if (!t.isCompleted && t.hasAlarm) {
+            ringtoneType = t.ringtoneType;
+            ringtonePath = t.ringtonePath;
+            ringtoneName = t.ringtoneName;
+            break;
+          }
+        }
+      }
+
+      final ok = await _nativeChannel.invokeMethod<bool>('testSystemClockNextMinute', {
+        'ringtoneType': ringtoneType,
+        'ringtonePath': ringtonePath,
+        'ringtoneName': ringtoneName,
+      });
       return ok ?? false;
     } catch (_) {
       return false;
@@ -435,6 +472,9 @@ class NotificationService {
               'triggerAtMillis': task.deadline!.millisecondsSinceEpoch,
               'title': task.title,
               'force': false,
+              'ringtoneType': task.ringtoneType,
+              'ringtonePath': task.ringtonePath,
+              'ringtoneName': task.ringtoneName,
             });
           }
         } catch (e) {

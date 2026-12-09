@@ -55,7 +55,12 @@ class NativeAlarmReceiver : BroadcastReceiver() {
             } catch (_: Exception) {
                 // Fallback: post notification directly if FGS start was blocked by an extreme OEM policy
                 val isAlarm = entry.type == "alarm"
-                val notif = AlarmNotificationHelper.buildAlarmNotification(context, entry, isAlarm)
+                val notif = AlarmNotificationHelper.buildAlarmNotification(
+                    context,
+                    entry,
+                    isAlarm,
+                    useChannelSoundFallback = true
+                )
                 try {
                     NotificationManagerCompat.from(context).notify(entry.intId, notif)
                 } catch (_: SecurityException) {

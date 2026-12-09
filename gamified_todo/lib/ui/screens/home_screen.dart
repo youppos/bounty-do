@@ -10,6 +10,7 @@ import '../../models/task_model.dart';
 import '../../utils/snackbar_utils.dart';
 import '../../controllers/settings_controller.dart';
 import '../../controllers/skill_controller.dart';
+import '../../services/notification_service.dart';
 import '../widgets/task_card.dart';
 import '../widgets/flying_coin_widget.dart';
 import '../widgets/swipe_to_reveal.dart';
@@ -167,15 +168,33 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   }
   Future<void> _pickCustomAudio(StateSetter setModalState, Function(String name, String? path, String? base64) onPicked) async {
     try {
+      final bool isAndroid = GetPlatform.isAndroid;
       final FilePickerResult? result = await FilePicker.platform.pickFiles(
         type: FileType.audio,
         allowMultiple: false,
-        withData: true,
+        withData: !isAndroid,
       );
       if (result != null && result.files.isNotEmpty) {
         final file = result.files.first;
         final name = file.name;
         final path = file.path;
+
+        if (isAndroid) {
+          if (file.size > 25 * 1024 * 1024) {
+            SnackbarUtils.showError(
+              title: Get.locale?.languageCode == 'zh' ? '文件过大' : 'File Too Large',
+              message: Get.locale?.languageCode == 'zh' ? '请选择小于 25MB 的音频文件。' : 'Please select an audio file smaller than 25MB.',
+            );
+            return;
+          }
+          final savedPath = await NotificationService().persistCustomRingtone(
+            sourcePath: path,
+            fileName: name,
+          );
+          onPicked(name, savedPath ?? path, null);
+          return;
+        }
+
         String? base64Str;
         if (file.bytes != null) {
           if (file.bytes!.length > 1500000) {

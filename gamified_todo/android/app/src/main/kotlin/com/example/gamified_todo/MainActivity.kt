@@ -218,21 +218,61 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
 
+                "persistCustomRingtone" -> {
+                    val sourcePath = call.argument<String>("sourcePath")
+                    val fileName = call.argument<String>("fileName") ?: "custom_ringtone.mp3"
+                    val base64Data = call.argument<String>("base64Data")
+                    val file = SystemRingtoneHelper.persistCustomRingtoneFile(
+                        this,
+                        sourcePath,
+                        fileName,
+                        base64Data
+                    )
+                    if (file != null) {
+                        SystemRingtoneHelper.resolveSystemClockRingtoneUri(
+                            this,
+                            ringtoneType = "custom",
+                            ringtonePath = file.absolutePath,
+                            ringtoneName = fileName
+                        )
+                    }
+                    result.success(file?.absolutePath)
+                }
+
                 "syncTaskToSystemClock" -> {
                     val id = call.argument<String>("id") ?: ""
                     val triggerAtMillis = call.argument<Number>("triggerAtMillis")?.toLong() ?: 0L
                     val title = call.argument<String>("title") ?: "任务提醒"
                     val force = call.argument<Boolean>("force") ?: false
-                    result.success(syncSystemClockAlarm(id, triggerAtMillis, title, force))
+                    val ringtoneType = call.argument<String>("ringtoneType")
+                    val ringtonePath = call.argument<String>("ringtonePath")
+                    val ringtoneName = call.argument<String>("ringtoneName")
+                    result.success(
+                        syncSystemClockAlarm(
+                            id = id,
+                            triggerAtMillis = triggerAtMillis,
+                            title = title,
+                            force = force,
+                            ringtoneType = ringtoneType,
+                            ringtonePath = ringtonePath,
+                            ringtoneName = ringtoneName
+                        )
+                    )
                 }
 
                 "testSystemClockNextMinute" -> {
                     val nextMillis = System.currentTimeMillis() + 65_000L
+                    val ringtoneType = call.argument<String>("ringtoneType")
+                    val ringtonePath = call.argument<String>("ringtonePath")
+                    val ringtoneName = call.argument<String>("ringtoneName")
                     val ok = syncSystemClockAlarm(
                         id = "test_sys_${System.currentTimeMillis()}",
                         triggerAtMillis = nextMillis,
                         title = "防划后台系统闹钟测试",
-                        force = true
+                        force = true,
+                        ringtoneType = ringtoneType,
+                        ringtonePath = ringtonePath,
+                        ringtoneName = ringtoneName
                     )
                     result.success(ok)
                 }
@@ -330,7 +370,10 @@ class MainActivity : FlutterActivity() {
         id: String,
         triggerAtMillis: Long,
         title: String,
-        force: Boolean = false
+        force: Boolean = false,
+        ringtoneType: String? = null,
+        ringtonePath: String? = null,
+        ringtoneName: String? = null
     ): Boolean {
         if (!force && !AlarmStorage.isSystemClockSyncEnabled(this)) {
             return false
@@ -352,25 +395,42 @@ class MainActivity : FlutterActivity() {
 
         val hour = targetCal.get(Calendar.HOUR_OF_DAY)
         val minute = targetCal.get(Calendar.MINUTE)
+        val ringtoneKey = "${ringtoneType ?: "preset"}:${ringtonePath ?: "default"}"
 
-        if (!force && id.isNotEmpty() && !AlarmStorage.markSystemClockSyncedIfNew(this, id, hour, minute)) {
+        if (!force && id.isNotEmpty() && !AlarmStorage.markSystemClockSyncedIfNew(this, id, hour, minute, ringtoneKey)) {
             return true
         }
 
-        return setSystemClockAlarm(hour, minute, "⏰ [Bounty-Do] $title")
+        val ringtoneUri = SystemRingtoneHelper.resolveSystemClockRingtoneUri(
+            context = this,
+            ringtoneType = ringtoneType,
+            ringtonePath = ringtonePath,
+            ringtoneName = ringtoneName
+        )
+
+        return setSystemClockAlarm(hour, minute, "⏰ [Bounty-Do] $title", ringtoneUri)
     }
 
     /**
      * Writes a one-shot alarm into the system Clock app. The system clock is whitelisted by every OEM,
      * so it still rings even after the user swipes Bounty-Do away (which force-stops third-party apps on ColorOS etc).
      */
-    private fun setSystemClockAlarm(hour: Int, minute: Int, message: String): Boolean {
+    private fun setSystemClockAlarm(
+        hour: Int,
+        minute: Int,
+        message: String,
+        ringtoneUri: Uri? = null
+    ): Boolean {
         val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
             putExtra(AlarmClock.EXTRA_HOUR, hour)
             putExtra(AlarmClock.EXTRA_MINUTES, minute)
             putExtra(AlarmClock.EXTRA_MESSAGE, message)
             putExtra(AlarmClock.EXTRA_SKIP_UI, true)
             putExtra(AlarmClock.EXTRA_VIBRATE, true)
+            if (ringtoneUri != null) {
+                putExtra(AlarmClock.EXTRA_RINGTONE, ringtoneUri.toString())
+                SystemRingtoneHelper.grantClockReadPermission(this@MainActivity, ringtoneUri, this)
+            }
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return try {

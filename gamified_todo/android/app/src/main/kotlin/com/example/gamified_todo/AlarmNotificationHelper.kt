@@ -13,7 +13,8 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 
 object AlarmNotificationHelper {
-    const val CHANNEL_ALARMS_ID = "bounty_alarms_channel_v2"
+    const val CHANNEL_ALARMS_ID = "bounty_alarms_channel_v3"
+    const val CHANNEL_ALARMS_FALLBACK_ID = "bounty_alarms_fallback_v1"
     const val CHANNEL_REMINDERS_ID = "bounty_reminders_channel_v2"
     const val CHANNEL_GUARDIAN_ID = "bounty_guardian_channel_v2"
 
@@ -25,24 +26,43 @@ object AlarmNotificationHelper {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
         if (manager.getNotificationChannel(CHANNEL_ALARMS_ID) == null) {
-            val alarmUri = Uri.parse("android.resource://${context.packageName}/raw/jackpot")
-            val alarmAttrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ALARM)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
             val alarmChannel = NotificationChannel(
                 CHANNEL_ALARMS_ID,
                 "任务截止强闹钟",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "任务截止高优先级全屏强闹钟提醒"
+                description = "任务截止高优先级全屏强闹钟提醒（由闹钟服务播放所选铃声）"
+                enableVibration(false)
+                setSound(null, null)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                setBypassDnd(true)
+            }
+            try {
+                manager.deleteNotificationChannel("bounty_alarms_channel_v2")
+            } catch (_: Exception) {
+            }
+            manager.createNotificationChannel(alarmChannel)
+        }
+
+        if (manager.getNotificationChannel(CHANNEL_ALARMS_FALLBACK_ID) == null) {
+            val alarmUri = Uri.parse("android.resource://${context.packageName}/raw/jackpot")
+            val alarmAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val fallbackChannel = NotificationChannel(
+                CHANNEL_ALARMS_FALLBACK_ID,
+                "任务闹钟兜底通知",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "系统限制前台服务启动时的闹钟兜底提示音通道"
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0, 1000, 500, 1000, 500, 1000)
                 setSound(alarmUri, alarmAttrs)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 setBypassDnd(true)
             }
-            manager.createNotificationChannel(alarmChannel)
+            manager.createNotificationChannel(fallbackChannel)
         }
 
         if (manager.getNotificationChannel(CHANNEL_REMINDERS_ID) == null) {
@@ -116,7 +136,8 @@ object AlarmNotificationHelper {
     fun buildAlarmNotification(
         context: Context,
         entry: NativeAlarmEntry,
-        isAlarm: Boolean
+        isAlarm: Boolean,
+        useChannelSoundFallback: Boolean = false
     ): Notification {
         ensureChannels(context)
         val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
@@ -129,7 +150,11 @@ object AlarmNotificationHelper {
         }
         val openAppPi = PendingIntent.getActivity(context, entry.intId, openAppIntent, piFlags)
 
-        val channelId = if (isAlarm) CHANNEL_ALARMS_ID else CHANNEL_REMINDERS_ID
+        val channelId = when {
+            isAlarm && useChannelSoundFallback -> CHANNEL_ALARMS_FALLBACK_ID
+            isAlarm -> CHANNEL_ALARMS_ID
+            else -> CHANNEL_REMINDERS_ID
+        }
         val titlePrefix = when (entry.type) {
             "alarm" -> "⏰ 闹钟："
             "checkin" -> "🎯 打卡提醒："
@@ -205,7 +230,7 @@ object AlarmNotificationHelper {
         }
 
         val notification = builder.build()
-        if (isAlarm) {
+        if (isAlarm && useChannelSoundFallback) {
             notification.flags = notification.flags or Notification.FLAG_INSISTENT
         }
         return notification

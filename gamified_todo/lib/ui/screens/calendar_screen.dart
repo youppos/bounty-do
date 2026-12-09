@@ -1422,6 +1422,10 @@ class _CalendarScreenState extends State<CalendarScreen> with SingleTickerProvid
                               deadline: timeOption == "none" ? null : selectedDeadline,
                               hasAlarm: hasAlarm,
                               hasReminder: hasReminder,
+                              ringtoneType: task.ringtoneType,
+                              ringtoneName: task.ringtoneName,
+                              ringtonePath: task.ringtonePath,
+                              ringtoneBase64: task.ringtoneBase64,
                             );
 
                             taskController.updateTask(task.id, reallyUpdatedTask);

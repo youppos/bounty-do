@@ -141,7 +141,13 @@ object AlarmStorage {
     }
 
     @Synchronized
-    fun markSystemClockSyncedIfNew(context: Context, id: String, hour: Int, minute: Int): Boolean {
+    fun markSystemClockSyncedIfNew(
+        context: Context,
+        id: String,
+        hour: Int,
+        minute: Int,
+        ringtoneKey: String = "default"
+    ): Boolean {
         val now = System.currentTimeMillis()
         val raw = prefs(context).getString(KEY_SYNCED_SYSTEM_CLOCK, "{}") ?: "{}"
         val obj = try {
@@ -157,7 +163,7 @@ object AlarmStorage {
             }
         }
 
-        val syncKey = "${id}_${hour}_${minute}"
+        val syncKey = "${id}_${hour}_${minute}_$ringtoneKey"
         if (obj.has(syncKey)) {
             return false
         }
